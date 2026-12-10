@@ -85,9 +85,13 @@ class OurNetLoss(nn.Module):
         self.B1Loss = DiceBCELoss()
         self.boundary_loss = BDLoss()
 
-    def forward(self, y_pred, y_true):
+    def forward(self, y_pred, y_true, return_components=False):
         b2loss = self.B2Loss(y_pred['roadocc_masks'], y_true['label'])
         edgeloss = self.boundary_loss(y_pred['roadwo_edge_masks'], y_true['dist_maps'])
         roadwo_mask_true = (y_true['label'] >= 1).float()
         b1loss = self.B1Loss(y_pred['roadwo_masks'], roadwo_mask_true)
-        return b2loss + b1loss + edgeloss
+        total = b2loss + b1loss + edgeloss
+        if return_components:
+            return {'total': total, 'classification': b2loss,
+                    'complete_road': b1loss, 'boundary': edgeloss}
+        return total

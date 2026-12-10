@@ -117,6 +117,9 @@ The output directory contains `classes.png` (predicted class IDs), `roads.png` (
 
 ## Training
 
+For the Sydney research split, SwanLab synchronization, validation, and complete
+epoch-boundary checkpoint recovery, see [research training](docs/research-training.md).
+
 Use the generated training manifest for the benchmark you want and prepare DIFT features at the paths it specifies. Each JSONL record uses paths relative to the manifest. For example:
 
 ```json
@@ -127,12 +130,17 @@ The loader resizes images and label masks to 512 × 512. The feature tensor must
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python train.py \
-  --manifest data/ourset/train_ourset2.jsonl --output outputs/ournet \
+  --manifest data/ourset/train_research_ourset2.jsonl \
+  --val-manifest data/ourset/val_research_ourset2.jsonl --output outputs/ournet \
   --backbone-weights checkpoints/convnext_base_22k_224.pth \
-  --num-classes 3 --epochs 100 --batch-size 8
+  --num-classes 3 --epochs 100 --batch-size 8 --swanlab-mode online
 ```
 
-For OurSet-4, use `train_ourset4.jsonl` and `--num-classes 5`. Omit `--backbone-weights` to train from scratch. Training writes `final.pth`, `config.json`, and `train.jsonl` to the output directory.
+Install `requirements-train.txt` and run `swanlab login` before online training.
+Prepare fixed, disjoint training and validation manifests first; keep the test
+manifest for final evaluation. For OurSet-4, use matching five-class manifests and
+`--num-classes 5`. Omit `--backbone-weights` to train from scratch. Training saves
+`last.pth`, `best.pth`, periodic checkpoints, `final.pth`, and component-loss logs.
 
 ## Results
 

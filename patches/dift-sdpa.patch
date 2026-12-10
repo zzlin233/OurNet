@@ -1,0 +1,20 @@
+diff --git a/src/models/dift_sd.py b/src/models/dift_sd.py
+index 94327b0..f16ccfb 100644
+--- a/src/models/dift_sd.py
++++ b/src/models/dift_sd.py
+@@ -1,4 +1,5 @@
+ from diffusers import StableDiffusionPipeline
++from diffusers.models.attention_processor import AttnProcessor2_0
+ import torch
+ import torch.nn as nn
+ import matplotlib.pyplot as plt
+@@ -195,8 +196,7 @@ class SDFeaturizer:
+         onestep_pipe.scheduler = DDIMScheduler.from_pretrained(sd_id, subfolder="scheduler")
+         gc.collect()
+         onestep_pipe = onestep_pipe.to("cuda")
+-        onestep_pipe.enable_attention_slicing()
+-        onestep_pipe.enable_xformers_memory_efficient_attention()
++        onestep_pipe.unet.set_attn_processor(AttnProcessor2_0())
+         null_prompt_embeds = onestep_pipe._encode_prompt(
+             prompt=null_prompt,
+             device='cuda',

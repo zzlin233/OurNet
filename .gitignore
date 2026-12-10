@@ -5,7 +5,10 @@ __pycache__/
 data/
 outputs/
 checkpoints/
+/dift/
 *.pt
 *.pth
 *.th
+*.safetensors
+*.ckpt
 *.docx

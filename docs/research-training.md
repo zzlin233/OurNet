@@ -36,6 +36,66 @@ validation), using the same local SD checkpoint, 512x512 input, t=181,
 up_ft_index=0, ensemble_size=8, and road prompt as the test set. Keep extraction in
 the separate DIFT environment and reuse one SDFeaturizer across tiles.
 
+### Extract the 290 training-region DIFT features
+
+Upload the downloaded backbone file to:
+`/opt/data/private/zyt/OurNet-main/checkpoints/convnext_base_22k_224.pth`.
+It is used later by OurNet training; DIFT extraction does not load it.
+
+Update the existing research branch before running the new extractor. Commit any
+server-side code edits first if the working tree is dirty; do not overwrite them.
+
+```bash
+cd /opt/data/private/zyt/OurNet-main
+git status --short
+git switch codex/research-training
+git pull --ff-only origin codex/research-training
+conda activate dift
+
+CUDA_VISIBLE_DEVICES=0 python -u tools/extract_sydney_dift.py \
+  --manifest data/sydney/train_ourset2.jsonl \
+  --model-id checkpoints/stable-diffusion-2-1 \
+  --dift-root dift --seed 197
+```
+
+Use the **original 290-tile manifest**, not the 234-tile research training
+manifest. The extractor validates its membership against the versioned Sydney
+split and does not process the test set. Both research subsets continue referring
+to the same `data/sydney/train/features/Sydney_<ID>.pt` files.
+
+The script loads local SD 2.1 once, requires the existing SDPA patch, and uses FP32
+without autocast. Fixed settings: RGB 512x512, t=181, up_ft_index=0,
+ensemble_size=8, prompt `A High Resolution Satellite Image of Road`. Each tile
+uses seed `197 + numeric tile ID`; seeds therefore do not depend on processing
+order or skipped files. This records a reproducible extraction protocol, not a
+guarantee of bitwise equivalence across hardware or software versions.
+
+Progress has two stages: `Checking caches`, then `Extracting DIFT`. Local model
+initialization happens between them and can take time without advancing a tile
+progress bar. Completed outputs are finite FP32 tensors of shape [1280,16,16].
+New files are saved through a temporary file and renamed only after saving.
+An interrupted run can be restarted with the exact same command; valid completed
+features are reused and the unfinished tile is repeated with its original seed.
+
+`data/sydney/train/features/dift_settings.json` records the model snapshot path,
+prompt, timestep, layer, ensemble, seed rule, precision, and backend. The extractor
+refuses a conflicting protocol, invalid existing feature, or existing features
+without a settings record; it does not silently overwrite or claim provenance
+for unknown caches. Shapes and finite values alone cannot establish provenance.
+
+After completion, check all 290 files without loading SD or using a GPU:
+
+```bash
+python tools/extract_sydney_dift.py \
+  --manifest data/sydney/train_ourset2.jsonl --check-only
+```
+
+Expected: `Valid caches: 290/290; missing: 0`, exit status 0. Missing features
+return status 1; invalid existing features raise an error with the path.
+These files are needed for later training/validation; this command performs no
+OurNet prediction or test evaluation. Data, metadata, and feature caches remain
+ignored by Git.
+
 ## Install and authenticate SwanLab
 
 Only install these training dependencies in `ournet-sydney`, not in `dift`.

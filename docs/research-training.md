@@ -192,6 +192,51 @@ segment rather than claiming to append to a cloud run. `--swanlab-mode disabled`
 is for tests without the SDK. Online initialization failures are surfaced rather
 than silently switching to offline mode.
 
+## Evaluate the fixed test set
+
+Use `best.pth` chosen by validation occluded-road F1. This command evaluates the
+fixed 73 Sydney test tiles; it does not select another checkpoint or update the
+model. Run in `ournet-sydney`, with the existing test DIFT caches in place:
+
+```bash
+conda activate ournet-sydney
+cd /opt/data/private/zyt/OurNet-main
+CUDA_VISIBLE_DEVICES=0 python -u evaluate.py \
+  --manifest data/sydney/test_ourset2.jsonl \
+  --checkpoint outputs/sydney_baseline_seed197/best.pth \
+  --output outputs/sydney_baseline_seed197_test \
+  --num-classes 3 --batch-size 1 --workers 4 --expected-samples 73
+```
+
+The output directory must be new or empty. A repeat can use a different output
+directory. The default batch size is 1, matching the previous official-checkpoint
+Sydney evaluation. There is a test batch progress bar. Full training checkpoints
+and released OurNet weights are both supported by the strict model loader.
+
+Outputs:
+
+- `metrics.json`: percentage P/R/F1/IoU for visible, occluded, and complete roads;
+  raw class and fused-road confusion matrices; sample/pixel counts; manifest path
+  and hash; checkpoint path; evaluation code version and metric settings.
+- `metrics.csv`: the same metric values in a comparison-friendly table.
+
+Metrics reuse `ournet.metrics.RoadMetrics`, exactly as training validation does:
+all pixels are accumulated before scores are calculated; class predictions use
+argmax; complete roads use `(classes > 0) OR (roadwo_masks >= 0.5)` with ground truth
+`label > 0`. Confusion-matrix rows are ground truth, columns are prediction.
+Undefined values are JSON `null` and empty CSV fields. FP32 inference is retained.
+This entry point calculates pixel metrics, not APLS, and saves no prediction images.
+It writes local reports without starting another SwanLab run.
+
+For 73 tiles of 512x512, `num_samples` should be 73 and `num_pixels` 19136512.
+The checkpoint and source dataset are only read. Do not pass the validation
+manifest in place of the final test manifest, or use test scores to choose epochs.
+
+The entry point also accepts a complete OurSet manifest and `--num-classes 5`.
+For five classes it reports merged occlusion metrics and the individual tree,
+building, and other occlusion metrics. Set `--expected-samples` to the size of
+that fixed protocol (1994 for the complete public test split).
+
 No API keys, data, weights, cached features, or output artifacts are tracked by Git.
 See the official SwanLab API for mode and resume behavior:
 https://docs.swanlab.cn/api/py-init.html and https://docs.swanlab.cn/api/cli-swanlab-sync.html.

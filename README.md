@@ -142,6 +142,10 @@ manifest for final evaluation. For OurSet-4, use matching five-class manifests a
 `--num-classes 5`. Omit `--backbone-weights` to train from scratch. Training saves
 `last.pth`, `best.pth`, periodic checkpoints, `final.pth`, and component-loss logs.
 
+Evaluate a fixed labeled test manifest with `evaluate.py --manifest ...
+--checkpoint ... --output ...`. It saves pixel metrics and confusion matrices;
+see the [Sydney test evaluation instructions](docs/research-training.md#evaluate-the-fixed-test-set).
+
 ## Results
 
 F1 scores (%) on occluded roads from Tables 2 and 3 of the [paper](https://ieeexplore.ieee.org/document/11812852).

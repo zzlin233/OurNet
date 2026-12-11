@@ -117,8 +117,10 @@ The output directory contains `classes.png` (predicted class IDs), `roads.png` (
 
 ## Training
 
-For the Sydney research split, SwanLab synchronization, validation, and complete
-epoch-boundary checkpoint recovery, see [research training](docs/research-training.md).
+The current reproduction uses the full official OurSet-2 split: 7,967 training
+tiles and 1,994 test tiles. See [full OurSet-2 reproduction](docs/official-ourset2.md)
+for source downloads, complete DIFT extraction, training, and resume commands.
+The [Sydney development protocol](docs/research-training.md) is paused.
 
 Use the generated training manifest for the benchmark you want and prepare DIFT features at the paths it specifies. Each JSONL record uses paths relative to the manifest. For example:
 
@@ -130,17 +132,19 @@ The loader resizes images and label masks to 512 × 512. The feature tensor must
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python train.py \
-  --manifest data/ourset/train_research_ourset2.jsonl \
-  --val-manifest data/ourset/val_research_ourset2.jsonl --output outputs/ournet \
+  --official-ourset2 --manifest data/ourset/train_ourset2.jsonl \
+  --output outputs/ourset2_official_seed197 \
   --backbone-weights checkpoints/convnext_base_22k_224.pth \
   --num-classes 3 --epochs 100 --batch-size 8 --swanlab-mode online
 ```
 
 Install `requirements-train.txt` and run `swanlab login` before online training.
-Prepare fixed, disjoint training and validation manifests first; keep the test
-manifest for final evaluation. For OurSet-4, use matching five-class manifests and
-`--num-classes 5`. Omit `--backbone-weights` to train from scratch. Training saves
-`last.pth`, `best.pth`, periodic checkpoints, `final.pth`, and component-loss logs.
+Official OurSet-2 mode checks complete training membership and fixes 100 epochs,
+batch 8, Adam 2e-4, and three classes. It requires backbone initialization, performs
+no validation, and selects `final.pth`. `last.pth` and periodic checkpoints support
+recovery; there is no `best.pth`. Test labels are used only for final evaluation.
+Validation-based research training remains available through `--val-manifest`;
+it is mutually exclusive with `--official-ourset2`.
 
 Evaluate a fixed labeled test manifest with `evaluate.py --manifest ...
 --checkpoint ... --output ...`. It saves pixel metrics and confusion matrices;

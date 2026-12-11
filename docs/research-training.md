@@ -1,5 +1,8 @@
 # Sydney research training
 
+**Paused:** the current experiment follows [the full official OurSet-2 protocol](official-ourset2.md).
+The commands below retain the previous development setup for reference.
+
 This baseline uses the **released ConvNeXt-Base implementation**, not a reconstruction
 of the paper's ResNeXt-101/cross-attention architecture. The model architecture,
 parameter names, three component losses, and their sum remain unchanged. Published

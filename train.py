@@ -1,4 +1,4 @@
-"""Train the public ConvNeXt OurNet with validation, checkpoints and SwanLab."""
+"""Train public ConvNeXt OurNet on the full official split or with validation."""
 import argparse
 from collections import Counter
 import hashlib
@@ -16,6 +16,7 @@ from ournet import OurNet
 from ournet.data import RoadDataset
 from ournet.loss import OurNetLoss
 from ournet.metrics import RoadMetrics
+from tools.ourset_protocol import validate_manifest
 
 
 def seed_worker(_):
@@ -162,7 +163,10 @@ def init_tracking(args, config, saved=None):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', required=True)
-    parser.add_argument('--val-manifest', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--val-manifest')
+    mode.add_argument('--official-ourset2', action='store_true',
+                      help='Complete official training split, no validation, evaluate final.pth')
     parser.add_argument('--output', required=True)
     parser.add_argument('--backbone-weights', help='ConvNeXt-Base initialization; not needed on resume')
     parser.add_argument('--num-classes', type=int, choices=(3, 5), default=3)
@@ -188,17 +192,25 @@ def parse_args(argv=None):
         parser.error('epochs, batch-size, log-every and checkpoint-every must be positive')
     if args.workers < 0 or not np.isfinite(args.lr) or args.lr <= 0:
         parser.error('workers must be nonnegative and lr must be finite and positive')
+    if args.official_ourset2:
+        if (args.epochs, args.batch_size, args.lr, args.num_classes) != (100, 8, 2e-4, 3):
+            parser.error('--official-ourset2 requires epochs=100, batch-size=8, lr=2e-4, num-classes=3')
+        if not args.resume and not args.backbone_weights:
+            parser.error('--official-ourset2 requires --backbone-weights for pretrained initialization')
     return args
 
 
 def main(argv=None):
     args = parse_args(argv)
     output = Path(args.output).resolve()
-    manifest, val_manifest = Path(args.manifest).resolve(), Path(args.val_manifest).resolve()
+    manifest = Path(args.manifest).resolve()
+    val_manifest = Path(args.val_manifest).resolve() if args.val_manifest else None
+    if args.official_ourset2:
+        validate_manifest(manifest, 'train')
     train_data = RoadDataset(manifest, args.num_classes, args.boundary_sigma)
-    val_data = RoadDataset(val_manifest, args.num_classes, args.boundary_sigma)
+    val_data = RoadDataset(val_manifest, args.num_classes, args.boundary_sigma) if val_manifest else None
     train_ids = {train_data.resolve(row['image']).resolve() for row in train_data.rows}
-    val_ids = {val_data.resolve(row['image']).resolve() for row in val_data.rows}
+    val_ids = {val_data.resolve(row['image']).resolve() for row in val_data.rows} if val_data else set()
     if train_ids & val_ids:
         raise ValueError('Training and validation images overlap')
     if not args.resume and output.exists() and any(output.iterdir()):
@@ -210,7 +222,9 @@ def main(argv=None):
     config = dict(vars(args))
     config.update(architecture='public-ConvNeXt-Base-OurNet', metric_unit='percent',
                   train_manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
-                  val_manifest_sha256=hashlib.sha256(val_manifest.read_bytes()).hexdigest())
+                  val_manifest_sha256=hashlib.sha256(val_manifest.read_bytes()).hexdigest() if val_manifest else None,
+                  checkpoint_selection='final' if args.official_ourset2 else args.best_metric,
+                  protocol='official-ourset2' if args.official_ourset2 else 'validation')
     try:
         config['git_commit'] = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent,
@@ -224,6 +238,8 @@ def main(argv=None):
                     'seed', 'best_metric', 'train_manifest_sha256', 'val_manifest_sha256'):
             if config[key] != state['config'][key]:
                 raise ValueError(f'Resume configuration differs: {key}')
+        if args.official_ourset2 != state['config'].get('official_ourset2', False):
+            raise ValueError('Resume configuration differs: official_ourset2')
         if config['git_commit'] != state['config']['git_commit']:
             raise ValueError('Resume requires the same code commit; start a new run for code changes')
         config['backbone_weights'] = state['config']['backbone_weights']
@@ -233,14 +249,17 @@ def main(argv=None):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
     device = torch.device(args.device)
-    generators = {name: torch.Generator().manual_seed(args.seed + offset)
-                  for offset, name in enumerate(('train', 'val'))}
+    # Match the released training loader's global RNG stream in official mode.
+    generators = {} if args.official_ourset2 else {
+        name: torch.Generator().manual_seed(args.seed + offset)
+        for offset, name in enumerate(('train', 'val'))}
     train_loader = DataLoader(train_data, batch_size=args.batch_size, shuffle=True,
-                              num_workers=args.workers, worker_init_fn=seed_worker,
-                              generator=generators['train'])
+                              num_workers=args.workers,
+                              worker_init_fn=None if args.official_ourset2 else seed_worker,
+                              generator=generators.get('train'))
     val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=False,
                             num_workers=args.workers, worker_init_fn=seed_worker,
-                            generator=generators['val'])
+                            generator=generators['val']) if val_data else None
     print('Initializing public ConvNeXt OurNet...', flush=True)
     model = OurNet(args.num_classes)
     if state is None and args.backbone_weights:
@@ -253,7 +272,7 @@ def main(argv=None):
                          if int(args.epochs * fraction) > 0})
     scheduler = torch.optim.lr_scheduler.MultiStepLR(optimizer, milestones, gamma=.2)
     criterion = OurNetLoss(num_classes=args.num_classes)
-    start_epoch, global_step, best_score, best_epoch = 1, 0, float('-inf'), 0
+    start_epoch, global_step, best_score, best_epoch = 1, 0, None, 0
     if state is not None:
         load_training_state(state, model, optimizer, scheduler, generators)
         start_epoch, global_step = state['epoch'] + 1, state['global_step']
@@ -281,14 +300,16 @@ def main(argv=None):
             lr = optimizer.param_groups[0]['lr']
             train_loss, _, global_step = run_epoch(model, train_loader, criterion, device, epoch,
                     optimizer, global_step, on_batch, not args.no_progress)
-            val_loss, metrics, _ = run_epoch(model, val_loader, criterion, device, epoch,
-                                             progress=not args.no_progress)
-            score = metrics[args.best_metric]
-            if score is None:
-                raise ValueError(f'Validation metric {args.best_metric} is undefined; check the split')
-            improved = score > best_score
-            if improved:
-                best_score, best_epoch = score, epoch
+            val_loss, metrics, improved = {}, {}, False
+            if val_loader is not None:
+                val_loss, metrics, _ = run_epoch(model, val_loader, criterion, device, epoch,
+                                                 progress=not args.no_progress)
+                score = metrics[args.best_metric]
+                if score is None:
+                    raise ValueError(f'Validation metric {args.best_metric} is undefined; check the split')
+                improved = best_score is None or score > best_score
+                if improved:
+                    best_score, best_epoch = score, epoch
             record = {'epoch': epoch, 'global_step': global_step, 'lr': lr,
                       'best_score': best_score, 'best_epoch': best_epoch,
                       **{f'train/{key}': value for key, value in train_loss.items()},
@@ -310,8 +331,11 @@ def main(argv=None):
             for name in names:
                 save_checkpoint(output / name, model, optimizer, scheduler, generators, epoch,
                                 global_step, best_score, best_epoch, config, tracking)
-        print(f'Training complete. Best {args.best_metric}={best_score:.4f}% at epoch {best_epoch}',
-              flush=True)
+        if val_loader is None:
+            print('Training complete. Evaluate final.pth on the fixed official test split.', flush=True)
+        else:
+            print(f'Training complete. Best {args.best_metric}={best_score:.4f}% at epoch {best_epoch}',
+                  flush=True)
     finally:
         if module is not None:
             module.finish()

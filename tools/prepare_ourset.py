@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -83,12 +84,37 @@ def prepare_scene(source, output, scene, tiles, manifests):
     print(f"{scene}: {len(tiles)} tiles", flush=True)
 
 
+def prepare_scene_task(task):
+    source, output, scene, tiles = task
+    manifests = {(split, benchmark): [] for split in PARTITIONS for benchmark in BENCHMARKS}
+    prepare_scene(source, output, scene, tiles, manifests)
+    return manifests
+
+
+def prepare_scenes(source, output, scenes, selected, manifests, workers=1):
+    tasks = [(source, output, scene, scenes[scene]) for scene in dict.fromkeys(selected)]
+    if workers == 1:
+        results = map(prepare_scene_task, tasks)
+        for result in results:
+            for key, records in result.items():
+                manifests[key].extend(records)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            # map preserves scene order, so manifest bytes match the serial run.
+            for result in executor.map(prepare_scene_task, tasks):
+                for key, records in result.items():
+                    manifests[key].extend(records)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="OurSet download or its With_Occlusion_label directory")
     parser.add_argument("--output", type=Path, required=True, help="New output directory")
     parser.add_argument("--scene", action="append", help="Prepare only this scene. Repeat to select multiple scenes.")
+    parser.add_argument("--workers", type=int, default=1, help="Parallel scene processes (default: serial)")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be positive")
 
     source = args.source.resolve()
     if (source / "With_Occlusion_label").is_dir():
@@ -115,8 +141,7 @@ def main():
             for benchmark in BENCHMARKS:
                 manifests[split, benchmark] = []
 
-        for scene in dict.fromkeys(selected):
-            prepare_scene(source, staging, scene, scenes[scene], manifests)
+        prepare_scenes(source, staging, scenes, selected, manifests, args.workers)
 
         for (split, benchmark), records in manifests.items():
             path = staging / f"{split}_{benchmark}.jsonl"

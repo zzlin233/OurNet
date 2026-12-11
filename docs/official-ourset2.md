@@ -25,13 +25,15 @@ python tools/download_ourset.py --output data/raw/OurSet
 python tools/download_ourset.py --output data/raw/OurSet --check-only
 
 conda activate ournet-sydney
-python tools/prepare_ourset.py --source data/raw/OurSet --output data/ourset
+python tools/prepare_ourset.py --source data/raw/OurSet --output data/ourset --workers 8
 ```
 
 `prepare_ourset.py` already handles all nine scenes; omit `--scene` and use a new
 output directory. It writes the full train/test manifests and 512x512 RGB PNGs
 and masks. Its existing OurSet-4 masks are also generated, with no change to label
 conversion. Existing Sydney files are left in `data/sydney`.
+`--workers 8` processes scenes in parallel using the original crop/label function;
+manifest ordering and output bytes match serial preparation (the default).
 
 ## DIFT extraction (start manually)
 
